@@ -1,7 +1,7 @@
 // 分帳小幫手 Service Worker
 // 提供:離線可開、快取加速、版本更新偵測
 
-const CACHE_NAME = 'splitapp-v4-vnd-month';
+const CACHE_NAME = 'splitapp-v5-update-prompt';
 const CORE_ASSETS = [
   './',
   './index.html',

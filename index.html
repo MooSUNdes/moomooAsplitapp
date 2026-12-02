@@ -463,7 +463,7 @@
 
   <!-- ====== Update Banner ====== -->
   <div id="update-banner" class="hidden fixed top-4 left-1/2 -translate-x-1/2 z-[200] px-4 py-2.5 rounded-full text-xs font-black flex items-center gap-3" style="background: linear-gradient(135deg, #94A86A, #6B8E5A); color: white; box-shadow: 0 4px 14px rgba(74, 107, 62, 0.35); top: calc(1rem + env(safe-area-inset-top));">
-    <span>🆕 新版本已下載</span>
+    <span id="update-banner-message" role="status" aria-live="polite">🆕 新版本已下載</span>
     <button id="update-banner-btn" class="px-3 py-1 bg-white rounded-full font-black" style="color: #4A6B3E;">點此更新</button>
   </div>
 
@@ -653,8 +653,8 @@
           <div class="card p-5 mb-4">
             <div class="flex items-center justify-between gap-3 mb-3">
               <div class="min-w-0">
-                <div class="label mb-1">手動更新</div>
-                <p class="text-[10px] text-pink-400 font-bold leading-relaxed">拉取雲端最新版,免重新加入桌面捷徑</p>
+                <div class="label mb-1">版本更新</div>
+                <p class="text-[10px] text-pink-400 font-bold leading-relaxed">開啟或返回 App 時自動檢查，也可手動檢查</p>
               </div>
               <button id="check-update-btn" class="py-2 px-4 bg-pink-100 hover:bg-pink-200 text-rose-600 rounded-xl text-xs font-black transition flex-shrink-0">🔄 檢查更新</button>
             </div>
@@ -2389,31 +2389,6 @@
     $('#delete-group-btn').onclick = deleteGroup;
 
     $('#show-install-btn').onclick = () => openInstallGuide(true);
-    $('#check-update-btn').onclick = async () => {
-      if (!navigator.onLine) { toast('目前離線,無法檢查更新'); return; }
-      toast('🔄 檢查更新中...');
-      try {
-        if ('serviceWorker' in navigator) {
-          const reg = await navigator.serviceWorker.getRegistration();
-          if (reg) {
-            await reg.update();
-            await new Promise(r => setTimeout(r, 600));
-            if (reg.waiting) {
-              toast('✨ 發現新版,正在套用...');
-              reg.waiting.postMessage({ type: 'SKIP_WAITING' });
-              return;
-            }
-          }
-        }
-        toast('已是最新版,重新載入中...');
-        if ('caches' in window) {
-          try { const keys = await caches.keys(); await Promise.all(keys.filter(k => k.startsWith('splitapp-')).map(k => caches.delete(k))); } catch {}
-        }
-        setTimeout(() => window.location.reload(), 500);
-      } catch (e) {
-        setTimeout(() => window.location.reload(), 300);
-      }
-    };
 
     $('#modal-confirm-ok').onclick = () => {
       const p = state.pendingConfirm;
@@ -2678,38 +2653,162 @@
       }
     }, 600);
 
-    // ===== Level 1: Service Worker 註冊(離線 + 快取)=====
-    if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('sw.js').then(reg => {
-          reg.addEventListener('updatefound', () => {
-            const newWorker = reg.installing;
-            if (!newWorker) return;
-            newWorker.addEventListener('statechange', () => {
-              if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                showUpdateBanner(newWorker);
-              }
+    // ===== App update controller =====
+    function initAppUpdates() {
+      const checkButton = $('#check-update-btn');
+      const banner = $('#update-banner');
+      const updateButton = $('#update-banner-btn');
+      const message = $('#update-banner-message');
+      if (!('serviceWorker' in navigator)) {
+        checkButton.onclick = () => toast('此瀏覽器不支援 App 更新，請使用支援的瀏覽器開啟');
+        return;
+      }
+      const sw = navigator.serviceWorker;
+      const watchedWorkers = new WeakSet();
+      let registration = null, registrationPromise = null, checkPromise = null;
+      let manualCheckRequested = false;
+      let readyWorker = null, reloadAvailable = false, updateRequested = false;
+      let hadController = !!sw.controller, refreshing = false, lastCheck = -Infinity;
+
+      const hasPendingWork = () => state.savingExpense || !!document.querySelector('.modal.show');
+      const isUpdateWorker = worker => hadController || !!sw.controller ||
+        (!!registration?.active && registration.active !== worker);
+      const reloadOnce = () => {
+        if (refreshing) return;
+        refreshing = true;
+        window.location.reload();
+      };
+      function showReady(worker) {
+        readyWorker = worker;
+        message.textContent = reloadAvailable ? '🆕 新版本已就緒' : '🆕 新版本已下載';
+        banner.classList.remove('hidden');
+      }
+      function inspectRegistration() {
+        if (reloadAvailable) return true;
+        if (registration?.waiting?.state === 'installed' && isUpdateWorker(registration.waiting)) showReady(registration.waiting);
+        return readyWorker?.state === 'installed';
+      }
+      function watchWorker(worker) {
+        if (!worker || watchedWorkers.has(worker)) return;
+        watchedWorkers.add(worker);
+        const inspectWorker = () => {
+          if (worker.state === 'installed' && isUpdateWorker(worker)) showReady(worker);
+          if (worker.state === 'redundant' && readyWorker === worker && !reloadAvailable) {
+            readyWorker = null;
+            banner.classList.add('hidden');
+          }
+        };
+        worker.addEventListener('statechange', inspectWorker);
+        inspectWorker();
+      }
+      function ensureRegistration() {
+        if (!registrationPromise) {
+          registrationPromise = sw.register('sw.js', { updateViaCache: 'none' })
+            .catch(async error => {
+              // A downloaded waiting version is still usable when registration fails offline.
+              const existing = await sw.getRegistration();
+              if (!existing) throw error;
+              return existing;
+            })
+            .then(reg => {
+              registration = reg;
+              reg.addEventListener('updatefound', () => watchWorker(reg.installing));
+              watchWorker(reg.installing);
+              watchWorker(reg.waiting);
+              inspectRegistration();
+              return reg;
+            }).catch(error => {
+              registrationPromise = null;
+              throw error;
             });
-          });
-        }).catch(() => {});
-
-        let refreshing = false;
-        navigator.serviceWorker.addEventListener('controllerchange', () => {
-          if (refreshing) return;
-          refreshing = true;
-          window.location.reload();
-        });
-      });
-    }
-
-    function showUpdateBanner(worker) {
-      const banner = document.getElementById('update-banner');
-      if (!banner) return;
-      banner.classList.remove('hidden');
-      $('#update-banner-btn').onclick = () => {
+        }
+        return registrationPromise;
+      }
+      async function checkForUpdates(manual = false, force = false) {
+        if (checkPromise) {
+          if (manual) {
+            manualCheckRequested = true;
+            checkButton.disabled = true;
+            toast('🔄 正在檢查更新，請稍候');
+          }
+          return checkPromise;
+        }
+        if (!manual && !force && Date.now() - lastCheck < 30000) {
+          inspectRegistration();
+          return;
+        }
+        if (manual) {
+          manualCheckRequested = true;
+          checkButton.disabled = true;
+          toast('🔄 檢查更新中...');
+        }
+        checkPromise = (async () => {
+          try {
+            const reg = await ensureRegistration();
+            if (inspectRegistration()) {
+              if (manualCheckRequested) toast('✨ 新版本已就緒，請按上方「點此更新」');
+              return;
+            }
+            if (navigator.onLine === false) {
+              if (manualCheckRequested) toast('目前離線，連線後會自動檢查更新');
+              return;
+            }
+            lastCheck = Date.now();
+            if (!reg.installing) await reg.update();
+            watchWorker(reg.installing);
+            if (manualCheckRequested) {
+              if (inspectRegistration()) toast('✨ 新版本已就緒，請按上方「點此更新」');
+              else if (reg.installing) toast('新版正在下載，完成後會顯示更新提示');
+              else toast('目前沒有可用的新版本');
+            } else inspectRegistration();
+          } catch (error) {
+            lastCheck = -Infinity;
+            if (manualCheckRequested) toast('無法完成更新檢查，請確認網路後再試');
+          } finally {
+            checkPromise = null;
+            manualCheckRequested = false;
+            checkButton.disabled = false;
+          }
+        })();
+        return checkPromise;
+      }
+      checkButton.onclick = () => checkForUpdates(true);
+      updateButton.onclick = () => {
+        if (hasPendingWork()) {
+          toast('請先完成或取消目前操作，再按「點此更新」');
+          return;
+        }
+        if (reloadAvailable) { reloadOnce(); return; }
+        const worker = registration?.waiting || readyWorker;
+        if (!worker || worker.state !== 'installed') {
+          toast('新版仍在準備中，請稍候再試');
+          return;
+        }
+        updateRequested = true;
         worker.postMessage({ type: 'SKIP_WAITING' });
       };
+      sw.addEventListener('controllerchange', () => {
+        // First installation already has the current page; another tab's update must not erase a draft.
+        if (!hadController && !updateRequested && !readyWorker) { hadController = !!sw.controller; return; }
+        hadController = !!sw.controller;
+        reloadAvailable = true;
+        if (updateRequested && !hasPendingWork()) reloadOnce();
+        else showReady(null);
+      });
+      const resume = () => {
+        if (document.visibilityState === 'visible') void checkForUpdates();
+      };
+      document.addEventListener('visibilitychange', resume);
+      window.addEventListener('pageshow', resume);
+      window.addEventListener('focus', resume);
+      window.addEventListener('online', () => { void checkForUpdates(false, true); });
+      setInterval(() => {
+        if (navigator.onLine !== false) resume();
+      }, 60000);
+      void checkForUpdates();
     }
+    // ===== End app update controller =====
+    initAppUpdates();
   </script>
 </body>
 </html>
