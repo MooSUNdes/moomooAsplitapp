@@ -1,11 +1,13 @@
 // 分帳小幫手 Service Worker
 // 提供:離線可開、快取加速、版本更新偵測
 
-const CACHE_NAME = 'splitapp-v1';
+const CACHE_NAME = 'splitapp-v3-christmas';
 const CORE_ASSETS = [
   './',
   './index.html',
-  './icon.png'
+  './icon.png',
+  './festive.css',
+  './festive.js'
 ];
 
 // 安裝:預先快取核心檔案
@@ -21,7 +23,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then(keys =>
       Promise.all(
-        keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k))
+        keys.filter(k => k.startsWith('splitapp-') && k !== CACHE_NAME).map(k => caches.delete(k))
       )
     ).then(() => self.clients.claim())
   );

@@ -446,6 +446,8 @@
     -webkit-touch-callout: default;
   }
 </style>
+<link rel="stylesheet" href="festive.css">
+<script src="festive.js" defer></script>
 </head>
 <body class="min-h-screen flex flex-col">
 
@@ -472,6 +474,7 @@
       <div id="home-brand-fallback" class="w-24 h-24 rounded-[2rem] items-center justify-center text-5xl mb-5 mx-auto" style="display: none; background: linear-gradient(135deg, #94A86A, #6B8E5A); box-shadow: 0 6px 0 #4A6B3E, 0 12px 32px rgba(107, 142, 90, 0.3);">💸</div>
       <h1 class="text-3xl font-black text-rose-600 mb-1.5">分帳小幫手 ✨</h1>
       <p class="text-sm font-bold text-pink-400">出門玩 · 輕鬆分 · 不傷感情 💕</p>
+      <p class="christmas-greeting">聖誕快樂，把聚餐記下，把快樂留下。</p>
     </div>
 
     <div class="space-y-3 mb-10">
@@ -531,6 +534,11 @@
       </div>
     </header>
 
+    <p class="christmas-greeting">
+      <svg viewBox="0 0 24 22" aria-hidden="true"><path d="M11 13C2 14 1 7 2 3 8 3 12 6 11 13M13 13C13 5 19 3 23 4 23 10 19 14 13 13" fill="#547a55"/><path d="m4 6 7 7m9-6-7 7" fill="none" stroke="#fdfbf4" stroke-width="1"/><circle cx="10" cy="16" r="3" fill="#ad4941"/><circle cx="15" cy="16" r="3" fill="#ad4941"/></svg>
+      <span>聖誕快樂，一起把聚餐記下來。</span>
+    </p>
+
     <main class="flex-grow pb-28 md:pb-12">
       <div class="max-w-2xl mx-auto w-full px-4 md:px-6 py-5">
 
@@ -580,7 +588,7 @@
           </div>
           <div class="flex items-center justify-between mb-3 px-1">
             <div class="label">還款清單 <span id="settle-count" class="text-pink-400 font-bold ml-1">--</span></div>
-            <span class="text-[10px] text-pink-400 font-bold">同對成員自動相抵 💕</span>
+            <span class="text-[10px] text-pink-400 font-bold">依原始金額逐筆還款</span>
           </div>
           <div id="settlement-list" class="space-y-2"></div>
         </section>
@@ -656,6 +664,16 @@
               </div>
               <button id="show-install-btn" class="py-2 px-4 bg-pink-100 hover:bg-pink-200 text-rose-600 rounded-xl text-xs font-black transition flex-shrink-0">📲 安裝教學</button>
             </div>
+          </div>
+
+          <div class="card p-5 mb-4">
+            <label class="christmas-setting" for="christmas-toggle">
+              <span class="christmas-setting-copy">
+                <span class="christmas-setting-title">聖誕小裝飾</span>
+                <span class="christmas-setting-help" id="christmas-help">小彩燈、聖誕帽與輕柔飄雪。<br>只套用於這台裝置；減少動態效果時不飄雪。</span>
+              </span>
+              <input id="christmas-toggle" type="checkbox" role="switch" aria-describedby="christmas-help">
+            </label>
           </div>
 
           <div class="danger-card p-5 mt-8">
@@ -750,7 +768,7 @@
       <div class="space-y-4">
         <div><div class="label mb-2">項目名稱 <span class="text-xs font-normal text-amber-600 ml-1">(最多 15 字)</span></div><input id="ex-title" type="text" placeholder="例:一蘭拉麵" maxlength="15" class="input-base"></div>
         <div class="grid grid-cols-2 gap-3">
-          <div><div class="label mb-2">金額</div><input id="ex-cost" type="number" inputmode="decimal" placeholder="0" min="0" max="5000000" class="input-base"></div>
+          <div><div class="label mb-2">金額（整數）</div><input id="ex-cost" type="number" inputmode="numeric" placeholder="0" min="1" step="1" max="5000000" class="input-base"></div>
           <div><div class="label mb-2">日期</div><input id="ex-date" type="date" class="input-base"></div>
         </div>
         <div><div class="label mb-2">誰代墊</div><select id="ex-payer" class="input-base"></select></div>
@@ -866,7 +884,7 @@
 
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-    import { getDatabase, ref, onValue, set as fbSet, update as fbUpdate, remove as fbRemove, runTransaction } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
+    import { getDatabase, ref, onValue, runTransaction } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
 
     const firebaseConfig = { databaseURL: "https://split-app-5c9d9-default-rtdb.asia-southeast1.firebasedatabase.app/" };
     const fbApp = initializeApp(firebaseConfig);
@@ -898,6 +916,11 @@
       expandedExpense: null,
       expandedPair: null,
       editingExpenseId: null,
+      editingExpenseSnapshot: null,
+      editingGroupId: null,
+      editingCurrency: null,
+      expenseFormVersion: 0,
+      savingExpense: false,
       pendingConfirm: null,
       pendingPrompt: null,
       unsubscribe: null,
@@ -929,7 +952,10 @@
 
     function genGroupId() {
       let suffix = '';
-      for (let i = 0; i < 4; i++) suffix += ID_CHARS[Math.floor(Math.random() * ID_CHARS.length)];
+      const bytes = new Uint32Array(8);
+      if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(bytes);
+      else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 4294967296);
+      for (const value of bytes) suffix += ID_CHARS[value % ID_CHARS.length];
       return GROUP_PREFIX + suffix;
     }
     function fmt(amount, currency) {
@@ -973,7 +999,7 @@
     }
     function emojiForName(name) {
       const avatars = state.group?.meta?.avatars || {};
-      if (avatars[name]) return avatars[name];
+      if (Object.prototype.hasOwnProperty.call(avatars, name) && typeof avatars[name] === 'string') return avatars[name];
       let h = 0;
       for (let i = 0; i < String(name).length; i++) h = (h * 31 + String(name).charCodeAt(i)) >>> 0;
       return EMOJI_AVATARS[h % EMOJI_AVATARS.length];
@@ -986,7 +1012,7 @@
       };
       const s = sizes[size] || sizes.md;
       const emoji = emojiForName(name);
-      return `<div class="avatar emoji-av av-${nameHash(name)} ${s.box} ${s.text}">${emoji}</div>`;
+      return `<div class="avatar emoji-av av-${nameHash(name)} ${s.box} ${s.text}">${escapeHtml(emoji)}</div>`;
     }
     function escapeHtml(s) {
       return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1012,7 +1038,7 @@
       const n = parts.length;
       const base = Math.floor(cost / n);
       const remainder = cost - base * n;
-      const out = {};
+      const out = Object.create(null);
       parts.forEach((p, i) => { out[p] = base + (i < remainder ? 1 : 0); });
       return out;
     }
@@ -1024,8 +1050,8 @@
         .map(([who, amt]) => ({ from: who, to: e.payer, amount: amt, paid: whoPaid.includes(who) }));
     }
     function getNetSettlement(expenses, members) {
-      const matrix = {};
-      members.forEach(m => matrix[m] = {});
+      const matrix = Object.create(null);
+      members.forEach(m => matrix[m] = Object.create(null));
       (expenses || []).forEach(e => {
         getExpenseDebts(e).forEach(d => {
           if (!d.paid && matrix[d.from] && matrix[d.to] !== undefined) {
@@ -1047,6 +1073,61 @@
     }
     function getPairSources(expenses, from, to) {
       return (expenses || []).filter(e => getExpenseDebts(e).some(d => d.from === from && d.to === to && !d.paid));
+    }
+
+    // Payment controls record each original debt; their totals must use the same basis.
+    // Keep historical members visible even if an older client removed their names.
+    function getOpenSettlement(expenses) {
+      const pairs = new Map();
+      (expenses || []).forEach(e => getExpenseDebts(e).forEach(debt => {
+        if (debt.paid) return;
+        const key = JSON.stringify([debt.from, debt.to]);
+        const pair = pairs.get(key) || { from: debt.from, to: debt.to, amount: 0 };
+        pair.amount += debt.amount;
+        pairs.set(key, pair);
+      }));
+      return [...pairs.values()];
+    }
+
+    // All ledger mutations read the current group and preserve unknown fields.
+    function asList(value) {
+      return (Array.isArray(value) ? value : Object.values(value || {})).filter(x => x != null);
+    }
+    function hasRepayments(expense) {
+      return (expense.whoPaid || []).some(name => name !== expense.payer);
+    }
+    function financialKey(expense) {
+      return JSON.stringify({ cost: expense.cost, payer: expense.payer, mode: expense.mode || 'equal',
+        parts: expense.parts || [], shares: Object.entries(expense.shares || {}).sort(([a], [b]) => a.localeCompare(b)) });
+    }
+    function expenseEditKey(expense) {
+      return JSON.stringify([expense.id, expense.title, expense.date, financialKey(expense), expense.revision || 0]);
+    }
+    function memberHasHistory(expenses, name) {
+      return asList(expenses).some(e => e.payer === name || (e.parts || []).includes(name) ||
+        Object.prototype.hasOwnProperty.call(e.shares || {}, name) || (e.whoPaid || []).includes(name));
+    }
+    function validMemberName(name) {
+      return !!name && name.length <= 15 && !/[.#$\[\]\/\u0000-\u001f\u007f]/.test(name) &&
+        !['__proto__', 'constructor', 'prototype'].includes(name);
+    }
+    function validWholeAmount(value, allowZero = false) {
+      return Number.isSafeInteger(value) && value >= (allowZero ? 0 : 1) && value <= 5000000;
+    }
+    async function changeGroup(groupId, mutate) {
+      let reason = '';
+      const result = await runTransaction(ref(db, `groups/${groupId}`), current => {
+        reason = '';
+        if (!current || !current.meta) { reason = '群組已不存在，請重新開啟'; return; }
+        const reject = message => { reason = message; return undefined; };
+        return mutate(current, reject);
+      }, { applyLocally: false });
+      if (!result.committed) throw new Error(reason || '資料已更新，請重新確認後再試');
+      return result.snapshot?.val();
+    }
+    function writeError(error) {
+      toast(error?.message && !/permission|network|database|firebase/i.test(error.message)
+        ? error.message : '尚未儲存成功，請檢查連線與權限後重試');
     }
 
     // ===== Firebase =====
@@ -1081,20 +1162,36 @@
         const me = ls.currentUser(groupId);
         state.currentUser = (me && state.group.members.includes(me)) ? me : null;
         navigate();
-      });
+      }, error => writeError(error));
     }
-    function saveField(field, value) {
-      if (!state.groupId) return;
-      return fbSet(ref(db, `groups/${state.groupId}/${field}`), value);
+    async function saveField(field, value, groupId = state.groupId) {
+      if (!groupId) return false;
+      try {
+        await changeGroup(groupId, (current, reject) => {
+          if (field === 'meta/currency' && current.meta.currency !== value && asList(current.expenses).length) {
+            return reject('已有支出的群組不能直接更換幣別，請另建群組');
+          }
+          if (!['meta/name', 'meta/currency'].includes(field)) return reject('不支援的設定');
+          return { ...current, meta: { ...current.meta, [field.split('/')[1]]: value } };
+        });
+        return true;
+      } catch (error) { writeError(error); return false; }
     }
     async function createGroup(name, currency, firstMember) {
-      const id = genGroupId();
+      if (!validMemberName(firstMember)) throw new Error('名稱不可空白、超過 15 字或包含特殊符號');
+      if (!name || name.length > 15 || !CURRENCIES[currency]) throw new Error('群組名稱或幣別不正確');
       const data = {
         meta: { name, currency, createdAt: Date.now(), creator: firstMember },
         members: [firstMember],
         expenses: [],
       };
-      await fbSet(ref(db, `groups/${id}`), data);
+      let id;
+      for (let attempt = 0; attempt < 10; attempt++) {
+        const candidate = genGroupId();
+        const result = await runTransaction(ref(db, `groups/${candidate}`), current => current === null ? data : undefined, { applyLocally: false });
+        if (result.committed) { id = candidate; break; }
+      }
+      if (!id) throw new Error('暫時無法取得新的群組碼，請重試');
       ls.setCurrentUser(id, firstMember);
       ls.setLastGroup(id);
       state.groupId = id;
@@ -1458,36 +1555,39 @@
 
     function handleDebtToggle(expId, from, to) {
       const exp = state.group.expenses.find(e => e.id === expId);
-      if (!exp) return;
-      const whoPaid = exp.whoPaid || [];
-      const wasPaid = whoPaid.includes(from);
-      const currency = state.group.meta.currency;
-      const share = getShares(exp)[from] || 0;
-
+      if (!exp || exp.payer !== to || from === to || !(getShares(exp)[from] > 0)) return;
       if (state.currentUser !== from && state.currentUser !== to) {
-        toast('只有欠款人或代墊人可以操作');
-        return;
+        toast('只有欠款人或代墊人可以操作'); return;
       }
-
+      const groupId = state.groupId;
+      const expectedFinance = financialKey(exp);
+      const wasPaid = (exp.whoPaid || []).includes(from);
+      const desiredPaid = !wasPaid;
+      const currency = state.group.meta.currency;
+      const share = getShares(exp)[from];
       showConfirm({
         title: wasPaid ? '取消還款紀錄?' : '確認還款?',
         body: wasPaid
-          ? `將取消「${from} 已還 ${to} ${fmt(share, currency)}」這筆紀錄,該筆債務會重新出現在結算頁。`
+          ? `將取消「${from} 已還 ${to} ${fmt(share, currency)}」這筆紀錄，債務會重新出現在結算頁。`
           : `確認 ${from} 已經把 ${fmt(share, currency)} 還給 ${to} 了嗎?`,
         okText: wasPaid ? '取消還款' : '確認已還',
         okStyle: wasPaid ? 'amber' : 'success',
-        onOk: () => {
-          // 交易方式:重讀最新陣列再套用,避免覆蓋掉他人同時的修改
-          runTransaction(ref(db, `groups/${state.groupId}/expenses`), (current) => {
-            if (!current) return current;
-            const arr = Array.isArray(current) ? current : Object.values(current);
-            const idx = arr.findIndex(e => e && e.id === expId);
-            if (idx < 0) return current;
-            const wp = Array.isArray(arr[idx].whoPaid) ? arr[idx].whoPaid.slice() : [];
-            const has = wp.includes(from);
-            arr[idx].whoPaid = has ? wp.filter(p => p !== from) : [...wp, from];
-            return arr;
-          }).catch(() => toast('更新失敗,請重試'));
+        onOk: async () => {
+          try {
+            await changeGroup(groupId, (current, reject) => {
+              const expenses = asList(current.expenses);
+              const idx = expenses.findIndex(e => e.id === expId);
+              if (idx < 0) return reject('此筆支出已被刪除');
+              const latest = expenses[idx];
+              if (current.meta.currency !== currency || financialKey(latest) !== expectedFinance || !asList(current.members).includes(from) || !asList(current.members).includes(to)) {
+                return reject('帳目已變更，請重新確認還款金額');
+              }
+              const paid = latest.whoPaid || [];
+              expenses[idx] = { ...latest, whoPaid: desiredPaid ? [...new Set([...paid, from])] : paid.filter(p => p !== from) };
+              return { ...current, expenses };
+            });
+            toast(desiredPaid ? '已記錄還款' : '已取消還款紀錄');
+          } catch (error) { writeError(error); }
         }
       });
     }
@@ -1496,7 +1596,7 @@
       const g = state.group;
       const currency = g.meta.currency;
       const me = state.currentUser;
-      const pairs = getNetSettlement(g.expenses || [], g.members || []);
+      const pairs = getOpenSettlement(g.expenses || []);
 
       const myOwe = pairs.filter(p => p.from === me).reduce((s, p) => s + p.amount, 0);
       const myGet = pairs.filter(p => p.to === me).reduce((s, p) => s + p.amount, 0);
@@ -1508,18 +1608,20 @@
       if (Math.abs(net) < 0.5) {
         amountEl.textContent = fmt(0, currency);
         amountEl.className = 'text-3xl font-black mb-1 text-slate-600 stat-num';
-        labelEl.innerHTML = '🎉 已結清,大家兩不相欠';
+        labelEl.innerHTML = myOwe > 0 || myGet > 0
+          ? `尚有收付款未完成：需付 ${fmt(myOwe, currency)} · 待收 ${fmt(myGet, currency)}`
+          : '🎉 已結清,大家兩不相欠';
       } else if (net > 0) {
         amountEl.textContent = '+' + fmt(net, currency);
         amountEl.className = 'text-3xl font-black mb-1 text-emerald-500 stat-num';
-        labelEl.innerHTML = `💰 可向他人收回 <span class="text-pink-400">(他人欠你 ${fmt(myGet, currency)} · 你欠他人 ${fmt(myOwe, currency)})</span>`;
+        labelEl.innerHTML = `收付淨額 <span class="text-pink-400">(待收 ${fmt(myGet, currency)} · 待付 ${fmt(myOwe, currency)})</span><br>請依下方原始金額逐筆還款`;
         card.style.borderColor = '#6B8E5A';
         card.style.borderWidth = '2px';
         card.style.background = 'linear-gradient(135deg, #ECF0DC, #FDFBF4)';
       } else {
         amountEl.textContent = '-' + fmt(-net, currency);
         amountEl.className = 'text-3xl font-black mb-1 text-rose-500 stat-num';
-        labelEl.innerHTML = `💳 你需付給他人 <span class="text-pink-400">(你欠他人 ${fmt(myOwe, currency)} · 他人欠你 ${fmt(myGet, currency)})</span>`;
+        labelEl.innerHTML = `收付淨額 <span class="text-pink-400">(待付 ${fmt(myOwe, currency)} · 待收 ${fmt(myGet, currency)})</span><br>請依下方原始金額逐筆還款`;
         card.style.borderColor = '#C25450';
         card.style.borderWidth = '2px';
         card.style.background = 'linear-gradient(135deg, #F5D9D6, #FDFBF4)';
@@ -1527,7 +1629,7 @@
       if (Math.abs(net) < 0.5) { card.style.borderColor = ''; card.style.borderWidth = ''; card.style.background = ''; }
 
       // Group pairs by debtor (from)
-      const grouped = {};
+      const grouped = Object.create(null);
       pairs.forEach(p => {
         if (!grouped[p.from]) grouped[p.from] = [];
         grouped[p.from].push(p);
@@ -1667,7 +1769,22 @@
     }
 
     function openAvatarPicker(memberName) {
-      const current = state.group?.meta?.avatars?.[memberName];
+      const groupId = state.groupId;
+      const saveAvatar = async emoji => {
+        try {
+          await changeGroup(groupId, (current, reject) => {
+            if (!asList(current.members).includes(memberName)) return reject('成員已變更，請重新開啟');
+            const avatars = { ...current.meta.avatars };
+            if (emoji) avatars[memberName] = emoji;
+            else delete avatars[memberName];
+            return { ...current, meta: { ...current.meta, avatars } };
+          });
+          closeModal('modal-avatar');
+          toast(`已更新 ${memberName} 的頭像`);
+        } catch (error) { writeError(error); }
+      };
+      const savedAvatars = state.group?.meta?.avatars || {};
+      const current = Object.prototype.hasOwnProperty.call(savedAvatars, memberName) ? savedAvatars[memberName] : null;
       const auto = emojiForName(memberName);
       $('#modal-avatar-body').textContent = `幫「${memberName}」選一個(目前:${current || auto + ' 預設'})`;
       const grid = $('#avatar-grid');
@@ -1676,20 +1793,11 @@
       `).join('');
       grid.querySelectorAll('.emoji-pick-btn').forEach(b => {
         b.onclick = () => {
-          const emoji = b.dataset.emoji;
-          const avatars = { ...(state.group.meta.avatars || {}) };
-          avatars[memberName] = emoji;
-          saveField('meta/avatars', avatars);
-          closeModal('modal-avatar');
-          toast(`已更新 ${memberName} 的頭像 ${emoji}`);
+          saveAvatar(b.dataset.emoji);
         };
       });
       $('#modal-avatar-reset').onclick = () => {
-        const avatars = { ...(state.group.meta.avatars || {}) };
-        delete avatars[memberName];
-        saveField('meta/avatars', avatars);
-        closeModal('modal-avatar');
-        toast(`已恢復 ${memberName} 預設頭像`);
+        saveAvatar(null);
       };
       openModal('modal-avatar');
     }
@@ -1741,7 +1849,11 @@
 
     // ===== Expense modal =====
     function openNewExpense() {
+      state.expenseFormVersion++;
       state.editingExpenseId = null;
+      state.editingExpenseSnapshot = null;
+      state.editingGroupId = state.groupId;
+      state.editingCurrency = state.group.meta.currency;
       $('#modal-expense-title').textContent = '新增支出';
       $('#ex-title').value = '';
       $('#ex-cost').value = '';
@@ -1752,6 +1864,7 @@
       $('#ex-custom-shares').classList.add('hidden');
       $('#ex-custom-summary').classList.add('hidden');
       $('#modal-expense-delete-row').classList.add('hidden');
+      setExpenseFinanceLocked(false);
       openModal('modal-expense');
       setTimeout(() => $('#ex-title').focus(), 80);
     }
@@ -1759,7 +1872,11 @@
     function openEditExpense(id) {
       const e = state.group.expenses.find(x => x.id === id);
       if (!e) { toast('找不到此筆'); return; }
+      state.expenseFormVersion++;
       state.editingExpenseId = id;
+      state.editingExpenseSnapshot = JSON.parse(JSON.stringify(e));
+      state.editingGroupId = state.groupId;
+      state.editingCurrency = state.group.meta.currency;
       $('#modal-expense-title').textContent = '編輯支出';
       $('#ex-title').value = e.title || '';
       $('#ex-cost').value = e.cost || '';
@@ -1779,7 +1896,16 @@
         $('#ex-custom-summary').classList.add('hidden');
       }
       $('#modal-expense-delete-row').classList.remove('hidden');
+      setExpenseFinanceLocked(hasRepayments(e));
       openModal('modal-expense');
+    }
+
+    function setExpenseFinanceLocked(locked) {
+      ['#ex-cost', '#ex-payer', '#ex-custom-toggle'].forEach(selector => { $(selector).disabled = locked; });
+      $$('.custom-share-input').forEach(input => { input.disabled = locked; });
+      $('#modal-expense-delete').disabled = locked;
+      $('#modal-expense-title').textContent = state.editingExpenseId
+        ? (locked ? '編輯支出 · 已還款，僅可改名稱與日期' : '編輯支出') : '新增支出';
     }
 
     function renderPartsChips(selected) {
@@ -1790,6 +1916,7 @@
       }).join('');
       el.querySelectorAll('.chip').forEach(c => {
         c.onclick = () => {
+          if (state.editingExpenseSnapshot && hasRepayments(state.editingExpenseSnapshot)) return;
           c.classList.toggle('selected');
           if ($('#ex-custom-toggle').checked) {
             const sel = Array.from(el.querySelectorAll('.chip.selected')).map(x => x.dataset.name);
@@ -1813,9 +1940,9 @@
     function renderCustomShares(selectedNames, initialShares = {}) {
       const el = $('#ex-custom-shares');
       const cost = parseFloat($('#ex-cost').value) || 0;
-      const eachDefault = selectedNames.length ? Math.round(cost / selectedNames.length) : 0;
-      el.innerHTML = selectedNames.map(m => {
-        const val = initialShares[m] != null ? Math.round(initialShares[m]) : eachDefault;
+      const eachDefault = selectedNames.length ? Math.floor(cost / selectedNames.length) : 0;
+      el.innerHTML = selectedNames.map((m, index) => {
+        const val = Object.prototype.hasOwnProperty.call(initialShares, m) ? initialShares[m] : eachDefault + (index < cost % selectedNames.length ? 1 : 0);
         return `
           <div class="flex items-center gap-2">
             ${avatar(m, 'sm')}
@@ -1833,69 +1960,95 @@
       const sum = Array.from(inputs).reduce((s, i) => s + (parseFloat(i.value) || 0), 0);
       const diff = cost - sum;
       const el = $('#ex-custom-summary');
-      const ok = Math.abs(diff) < 0.5;
+      const ok = diff === 0 && Array.from(inputs).every(i => validWholeAmount(Number(i.value), true));
       el.className = `mt-3 text-xs font-bold flex justify-between p-3 rounded-lg ${ok ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`;
       el.innerHTML = `<span>已分配 ${fmt(sum, state.group.meta.currency)} / ${fmt(cost, state.group.meta.currency)}</span><span>${ok ? '✓ 對得上' : (diff > 0 ? '差 ' + fmt(diff, state.group.meta.currency) : '超出 ' + fmt(-diff, state.group.meta.currency))}</span>`;
     }
 
-    function saveExpense() {
-      const g = state.group;
+    async function saveExpense() {
+      if (state.savingExpense) return;
+      const formVersion = state.expenseFormVersion;
+      const groupId = state.editingGroupId || state.groupId;
+      const currency = state.editingCurrency;
+      if (groupId !== state.groupId) { toast('已切換群組，請重新開啟支出'); return; }
+      const editingId = state.editingExpenseId;
+      const snapshot = state.editingExpenseSnapshot;
       const title = $('#ex-title').value.trim();
-      const cost = parseFloat($('#ex-cost').value) || 0;
+      const cost = Number($('#ex-cost').value);
       const date = $('#ex-date').value || todayStr();
       const payer = $('#ex-payer').value;
-      const isCustom = $('#ex-custom-toggle').checked;
-      if (!title) { toast('請填項目名稱'); return; }
-      if (title.length > 15) { toast('項目名稱最多 15 個字'); return; }
-      if (cost <= 0) { toast('金額必須大於 0'); return; }
-      if (cost > 5000000) { toast('你太有錢,系統無法負荷!'); return; }
-      const selected = Array.from($$('#ex-parts-chips .chip.selected')).map(c => c.dataset.name);
-      if (selected.length === 0) { toast('至少選一個分帳者'); return; }
-
-      let entry;
-      if (isCustom) {
-        const shares = {};
-        let sum = 0;
-        let overLimit = false;
-        $$('.custom-share-input').forEach(i => {
-          const v = parseFloat(i.value) || 0;
-          if (v > 5000000) overLimit = true;
-          if (v > 0) shares[i.dataset.name] = v;
-          sum += v;
-        });
-        if (overLimit) { toast('你太有錢,系統無法負荷!'); return; }
-        if (Math.abs(sum - cost) > 0.5) { toast('自訂金額加總要等於總額'); return; }
-        if (Object.keys(shares).length === 0) { toast('至少有一人分帳'); return; }
-        entry = { id: state.editingExpenseId || genExpenseId(), title, cost, date, payer, mode: 'custom', shares, parts: Object.keys(shares), whoPaid: [] };
-      } else {
-        entry = { id: state.editingExpenseId || genExpenseId(), title, cost, date, payer, mode: 'equal', parts: selected, whoPaid: [] };
-      }
-
-      const finalEntry = entry;
-      const editingId = state.editingExpenseId;
-      const nowTs = Date.now();
-      let editNotFound = false;
-      runTransaction(ref(db, `groups/${state.groupId}/expenses`), (current) => {
-        const arr = current ? (Array.isArray(current) ? current.slice() : Object.values(current)) : [];
-        if (editingId) {
-          const idx = arr.findIndex(e => e && e.id === editingId);
-          if (idx < 0) { editNotFound = true; return; }
-          editNotFound = false;
-          const old = arr[idx];
-          const newParts = finalEntry.mode === 'custom' ? Object.keys(finalEntry.shares) : finalEntry.parts;
-          let wp = (old.whoPaid || []).filter(p => newParts.includes(p));
-          if (old.payer !== finalEntry.payer) wp = wp.filter(p => p !== old.payer);
-          if (newParts.includes(finalEntry.payer) && !wp.includes(finalEntry.payer)) wp = [...wp, finalEntry.payer];
-          arr[idx] = { ...finalEntry, whoPaid: wp, createdAt: old.createdAt || nowTs };
-        } else {
-          const wp = finalEntry.parts.includes(finalEntry.payer) ? [finalEntry.payer] : [];
-          arr.push({ ...finalEntry, whoPaid: wp, createdAt: nowTs });
+      const mode = $('#ex-custom-toggle').checked ? 'custom' : 'equal';
+      if (!title || title.length > 15) { toast('項目名稱須為 1 至 15 個字'); return; }
+      let parts = Array.from($$('#ex-parts-chips .chip.selected')).map(c => c.dataset.name);
+      if (!parts.length) { toast('至少選一個分帳者'); return; }
+      // 保留原本的餘數分配順序，單純改文字不重新分配零頭。
+      if (snapshot && parts.length === (snapshot.parts || []).length && parts.every(p => snapshot.parts.includes(p))) parts = [...snapshot.parts];
+      const shares = Object.create(null);
+      if (mode === 'custom') $$('.custom-share-input').forEach(i => { shares[i.dataset.name] = Number(i.value); });
+      const entry = { id: editingId || genExpenseId(), title, date, cost, payer, mode, parts };
+      if (mode === 'custom') entry.shares = shares;
+      const sameFinance = !!snapshot && financialKey(entry) === financialKey(snapshot);
+      if (!sameFinance) {
+        if (!validWholeAmount(cost)) { toast('總額須為 1 至 5,000,000 的整數'); return; }
+        if (mode === 'custom' && (Object.keys(shares).length !== parts.length || parts.some(p => !Object.prototype.hasOwnProperty.call(shares, p)) || Object.values(shares).some(v => !validWholeAmount(v, true)))) {
+          toast('每人的分攤須為 0 至 5,000,000 的整數'); return;
         }
-        return arr;
-      }).then(() => {
-        if (editNotFound) toast('此筆支出已被刪除,無法儲存');
-      }).catch(() => toast('儲存失敗,請重試'));
-      closeModal('modal-expense');
+        if (mode === 'custom' && Object.values(shares).reduce((a, b) => a + b, 0) !== cost) { toast('自訂金額加總要等於總額'); return; }
+      }
+      const nowTs = Date.now();
+      state.savingExpense = true;
+      $('#modal-expense-ok').disabled = true;
+      try {
+        await changeGroup(groupId, (current, reject) => {
+          if (current.meta.currency !== currency) return reject('群組幣別已變更，請重新開啟支出');
+          const members = asList(current.members);
+          if (!members.includes(payer) || parts.some(p => !members.includes(p))) return reject('成員已變更，請重新開啟支出');
+          const expenses = asList(current.expenses);
+          if (editingId) {
+            const idx = expenses.findIndex(e => e.id === editingId);
+            if (idx < 0) return reject('此筆支出已被刪除，無法儲存');
+            const old = expenses[idx];
+            if (!snapshot || expenseEditKey(old) !== expenseEditKey(snapshot)) return reject('此筆支出已被其他人修改，請重新開啟後再編輯');
+            if (!sameFinance && hasRepayments(old)) return reject('此筆已有還款紀錄，只能修改名稱與日期');
+            const updated = sameFinance ? { ...old, title, date } : { ...old, ...entry, whoPaid: parts.includes(payer) ? [payer] : [] };
+            if (!sameFinance && mode === 'equal') delete updated.shares;
+            expenses[idx] = { ...updated, revision: (old.revision || 0) + 1, createdAt: old.createdAt || nowTs };
+          } else {
+            if (expenses.some(e => e.id === entry.id)) return reject('支出代碼重複，請重試');
+            expenses.push({ ...entry, whoPaid: parts.includes(payer) ? [payer] : [], revision: 1, createdAt: nowTs });
+          }
+          return { ...current, expenses };
+        });
+        if (state.groupId === groupId && state.expenseFormVersion === formVersion) closeModal('modal-expense');
+        toast('支出已儲存');
+      } catch (error) { writeError(error); }
+      finally { state.savingExpense = false; $('#modal-expense-ok').disabled = false; }
+    }
+
+    function deleteExpense() {
+      const formVersion = state.expenseFormVersion;
+      const id = state.editingExpenseId;
+      const groupId = state.editingGroupId || state.groupId;
+      const snapshot = state.editingExpenseSnapshot;
+      if (!id || !snapshot || groupId !== state.groupId) return;
+      if (hasRepayments(snapshot)) { toast('已有還款紀錄的支出不能刪除'); return; }
+      showConfirm({
+        title: '刪除此筆支出?', body: `將永久移除「${snapshot.title}」，無法復原。`, okStyle: 'danger', okText: '確定刪除',
+        onOk: async () => {
+          try {
+            await changeGroup(groupId, (current, reject) => {
+              const expenses = asList(current.expenses);
+              const latest = expenses.find(e => e.id === id);
+              if (!latest) return reject('此筆支出已被刪除');
+              if (hasRepayments(latest)) return reject('已有還款紀錄的支出不能刪除');
+              if (expenseEditKey(latest) !== expenseEditKey(snapshot)) return reject('帳目已變更，請重新確認後再刪除');
+              return { ...current, expenses: expenses.filter(e => e.id !== id) };
+            });
+            if (state.groupId === groupId && state.expenseFormVersion === formVersion) closeModal('modal-expense');
+            toast('已刪除支出');
+          } catch (error) { writeError(error); }
+        }
+      });
     }
 
     function genExpenseId() {
@@ -1903,110 +2056,86 @@
     }
 
     // ===== Members =====
-    function addMember(name) {
+    async function addMember(name, groupId = state.groupId) {
       const trimmed = String(name || '').trim();
-      if (!trimmed) { toast('名稱不可空白'); return false; }
-      if (trimmed.length > 15) { toast('名稱最多 15 個字'); return false; }
-      if (state.group.members.includes(trimmed)) { toast('已有同名成員'); return false; }
-      // 交易方式:多人同時新增也不會互相覆蓋
-      runTransaction(ref(db, `groups/${state.groupId}/members`), (current) => {
-        const arr = current ? (Array.isArray(current) ? current.slice() : Object.values(current)) : [];
-        if (!arr.includes(trimmed)) arr.push(trimmed);
-        return arr;
-      }).catch(() => toast('新增失敗,請重試'));
-      return true;
+      if (!validMemberName(trimmed)) { toast('名稱須為 1 至 15 字，且不可包含特殊符號'); return false; }
+      try {
+        await changeGroup(groupId, (current, reject) => {
+          const members = asList(current.members);
+          if (members.includes(trimmed)) return reject('已有同名成員');
+          if (memberHasHistory(current.expenses, trimmed)) return reject('此名稱已存在於歷史帳目，請使用其他名稱');
+          return { ...current, members: [...members, trimmed] };
+        });
+        return true;
+      } catch (error) { writeError(error); return false; }
     }
 
     function editMember(oldName) {
+      const groupId = state.groupId;
+      const actor = state.currentUser;
       const creator = state.group?.meta?.creator || state.group?.members?.[0];
-      if (oldName === creator && !isCreator()) {
-        toast('請洽詢群組老大進行操作 👑');
-        return;
-      }
+      if (oldName === creator && actor !== creator) { toast('請洽詢群組老大進行操作 👑'); return; }
       showPrompt({
-        title: '修改成員名稱',
-        body: `將 "${oldName}" 改名為:`,
-        initial: oldName,
-        onOk: (newName) => {
+        title: '修改成員名稱', body: `將「${oldName}」改名為:`, initial: oldName,
+        onOk: async newName => {
           const n = String(newName || '').trim();
-          if (!n || n === oldName) return;
-          if (n.length > 15) { toast('名稱最多 15 個字'); return; }
-          if (state.group.members.includes(n)) { toast('已有同名成員'); return; }
-          const members = state.group.members.map(m => m === oldName ? n : m);
-          const expenses = state.group.expenses.map(e => {
-            const ne = { ...e };
-            if (ne.payer === oldName) ne.payer = n;
-            if (ne.parts) ne.parts = ne.parts.map(p => p === oldName ? n : p);
-            if (ne.whoPaid) ne.whoPaid = ne.whoPaid.map(p => p === oldName ? n : p);
-            if (ne.shares && ne.shares[oldName] != null) {
-              ne.shares = { ...ne.shares };
-              ne.shares[n] = ne.shares[oldName];
-              delete ne.shares[oldName];
+          if (n === oldName) return;
+          if (!validMemberName(n)) { toast('名稱須為 1 至 15 字，且不可包含特殊符號'); return; }
+          try {
+            await changeGroup(groupId, (current, reject) => {
+              const members = asList(current.members);
+              const owner = current.meta.creator || members[0];
+              if (!members.includes(oldName)) return reject('成員已變更，請重新確認');
+              if (oldName === owner && actor !== owner) return reject('請洽詢群組老大進行操作');
+              if (members.includes(n) || memberHasHistory(current.expenses, n)) return reject('此名稱已被成員或歷史帳目使用');
+              const expenses = asList(current.expenses).map(e => {
+                if (!memberHasHistory([e], oldName)) return e;
+                const next = { ...e, revision: (e.revision || 0) + 1 };
+                if (e.payer === oldName) next.payer = n;
+                if (e.parts) next.parts = e.parts.map(p => p === oldName ? n : p);
+                if (e.whoPaid) next.whoPaid = e.whoPaid.map(p => p === oldName ? n : p);
+                if (Object.prototype.hasOwnProperty.call(e.shares || {}, oldName)) {
+                  next.shares = { ...e.shares, [n]: e.shares[oldName] }; delete next.shares[oldName];
+                }
+                return next;
+              });
+              const meta = { ...current.meta };
+              if (meta.creator === oldName) meta.creator = n;
+              if (Object.prototype.hasOwnProperty.call(meta.avatars || {}, oldName)) {
+                meta.avatars = { ...meta.avatars, [n]: meta.avatars[oldName] }; delete meta.avatars[oldName];
+              }
+              return { ...current, meta, members: members.map(m => m === oldName ? n : m), expenses };
+            });
+            if (ls.currentUser(groupId) === oldName || (state.groupId === groupId && state.currentUser === oldName)) {
+              ls.setCurrentUser(groupId, n);
+              if (state.groupId === groupId) { state.currentUser = n; navigate(); }
             }
-            return ne;
-          });
-          const updates = { members, expenses };
-          const currentAvatars = state.group.meta?.avatars || {};
-          if (currentAvatars[oldName]) {
-            const newAvatars = { ...currentAvatars };
-            newAvatars[n] = newAvatars[oldName];
-            delete newAvatars[oldName];
-            updates['meta/avatars'] = newAvatars;
-          }
-          if (state.group.meta?.creator === oldName) {
-            updates['meta/creator'] = n;
-          }
-          fbUpdate(ref(db, `groups/${state.groupId}`), updates);
-          if (state.currentUser === oldName) {
-            state.currentUser = n;
-            ls.setCurrentUser(state.groupId, n);
-          }
-          toast(`已改名為 ${n}`);
+            toast(`已改名為 ${n}`);
+          } catch (error) { writeError(error); }
         }
       });
     }
 
     function deleteMember(name) {
       if (!isCreator()) { toast('請洽詢群組老大進行操作 👑'); return; }
-      if (name === state.currentUser) { toast('不能刪除自己,請先切換身份'); return; }
-      if (state.group.members.length <= 1) { toast('至少要保留一位成員'); return; }
-      const creator = state.group?.meta?.creator || state.group?.members?.[0];
-      if (name === creator) { toast('不能刪除群組老大 👑'); return; }
-      const involved = state.group.expenses.filter(e =>
-        e.payer === name || (e.parts || []).includes(name) || (e.shares && e.shares[name] != null)
-      );
-      // 計算此人尚未結清的欠款 / 應收
-      let owes = 0, owed = 0;
-      const currency = state.group.meta.currency;
-      (state.group.expenses || []).forEach(e => {
-        getExpenseDebts(e).forEach(d => {
-          if (d.paid) return;
-          if (d.from === name) owes += d.amount;
-          if (d.to === name) owed += d.amount;
-        });
-      });
-      let body;
-      if (owes > 0.5 || owed > 0.5) {
-        const parts = [];
-        if (owes > 0.5) parts.push(`還欠別人 ${fmt(owes, currency)}`);
-        if (owed > 0.5) parts.push(`別人還欠 TA ${fmt(owed, currency)}`);
-        body = `⚠️ ${name} 目前${parts.join('、')},尚未結清!\n\n刪除後,這些未結清的帳會直接從結算頁消失,可能造成對帳混亂。建議先結清再刪除。確定仍要刪除嗎?`;
-      } else if (involved.length > 0) {
-        body = `${name} 涉及 ${involved.length} 筆支出(都已結清)。刪除後過往紀錄仍保留,但 ${name} 不會出現在新支出選單中。確定刪除嗎?`;
-      } else {
-        body = `將從成員列表移除 "${name}"。`;
-      }
+      const groupId = state.groupId;
+      const actor = state.currentUser;
+      if (name === actor) { toast('不能刪除自己'); return; }
+      if (memberHasHistory(state.group.expenses, name)) { toast('此成員仍被歷史帳目使用，不能刪除'); return; }
       showConfirm({
-        title: '刪除成員?',
-        body,
-        okStyle: 'danger',
-        okText: '確定刪除',
-        onOk: () => {
-          runTransaction(ref(db, `groups/${state.groupId}/members`), (current) => {
-            if (!current) return current;
-            return (Array.isArray(current) ? current : Object.values(current)).filter(m => m !== name);
-          }).catch(() => toast('移除失敗,請重試'));
-          toast(`已移除 ${name}`);
+        title: '刪除成員?', body: `將從成員列表移除「${name}」。`, okStyle: 'danger', okText: '確定刪除',
+        onOk: async () => {
+          try {
+            await changeGroup(groupId, (current, reject) => {
+              const members = asList(current.members);
+              const creator = current.meta.creator || members[0];
+              if (actor !== creator || name === creator || members.length <= 1) return reject('無法移除此成員');
+              if (!members.includes(name)) return reject('此成員已被移除');
+              if (memberHasHistory(current.expenses, name)) return reject('此成員仍被歷史帳目使用，不能刪除');
+              return { ...current, members: members.filter(m => m !== name) };
+            });
+            toast(`已移除 ${name}`);
+          } catch (error) { writeError(error); }
         }
       });
     }
@@ -2042,7 +2171,9 @@
 
     function deleteGroup() {
       if (!isCreator()) { toast('請洽詢群組老大進行操作 👑'); return; }
+      if (asList(state.group.expenses).length) { toast('群組仍有支出紀錄，不能永久刪除；可使用「離開此群組」'); return; }
       const gid = state.groupId;
+      const actor = state.currentUser;
       const gname = state.group.meta.name;
       showConfirm({
         title: '永久刪除此群組?',
@@ -2060,9 +2191,16 @@
                 toast('名稱不符,取消刪除');
                 return;
               }
-              await fbRemove(ref(db, `groups/${gid}`));
+              try {
+                await changeGroup(gid, (current, reject) => {
+                  if (asList(current.expenses).length) return reject('群組已新增支出，不能永久刪除');
+                  if ((current.meta.creator || asList(current.members)[0]) !== actor || current.meta.name !== gname) return reject('群組已變更，請重新確認');
+                  return null;
+                });
+              } catch (error) { writeError(error); return; }
               ls.removeKnownGroup(gid);
               ls.setCurrentUser(gid, null);
+              if (state.groupId !== gid) { toast('空白群組已刪除'); return; }
               ls.setLastGroup(null);
               if (state.unsubscribe) state.unsubscribe();
               state.groupId = null;
@@ -2116,26 +2254,25 @@
     $('#home-join-btn').onclick = () => openJoinGroup();
 
     $('#identity-add-member-btn').onclick = () => {
+      const groupId = state.groupId;
       showPrompt({
         title: '新增成員',
         body: '輸入你的名字加入此群組',
         placeholder: '例:阿傑',
-        onOk: (name) => {
+        onOk: async (name) => {
           const n = String(name || '').trim();
           if (!n) return;
           if (n.length > 15) { toast('名稱最多 15 個字'); return; }
+          if (state.groupId !== groupId) { toast('已切換群組，請重新操作'); return; }
           if (state.group.members.includes(n)) {
             ls.setCurrentUser(state.groupId, n);
             state.currentUser = n;
             navigate();
             return;
           }
-          if (addMember(n)) {
-            // 樂觀更新本機 state,不用等 Firebase 回應
-            if (state.group && !state.group.members.includes(n)) {
-              state.group.members = [...state.group.members, n];
-            }
-            ls.setCurrentUser(state.groupId, n);
+          if (await addMember(n, groupId)) {
+            ls.setCurrentUser(groupId, n);
+            if (state.groupId !== groupId) return;
             state.currentUser = n;
             navigate();
           }
@@ -2180,26 +2317,7 @@
         updateCustomSummary();
       }
     });
-    $('#modal-expense-delete').onclick = () => {
-      const id = state.editingExpenseId;
-      if (!id) return;
-      const e = state.group.expenses.find(x => x.id === id);
-      showConfirm({
-        title: '刪除此筆支出?',
-        body: `將永久移除 "${e?.title || '(未命名)'}" ${fmt(e?.cost || 0, state.group.meta.currency)},無法復原。`,
-        okStyle: 'danger',
-        okText: '確定刪除',
-        onOk: () => {
-          runTransaction(ref(db, `groups/${state.groupId}/expenses`), (current) => {
-            if (!current) return current;
-            const arr = (Array.isArray(current) ? current : Object.values(current)).filter(x => x && x.id !== id);
-            return arr;
-          }).catch(() => toast('刪除失敗,請重試'));
-          closeModal('modal-expense');
-          toast('已刪除');
-        }
-      });
-    };
+    $('#modal-expense-delete').onclick = deleteExpense;
 
     $('#sort-select').onchange = (e) => { state.sort = e.target.value; renderExpenses(); };
     $('#stats-scope').onchange = (e) => {
@@ -2219,8 +2337,12 @@
       renderExpenses();
     };
 
-    $('#settings-currency').onchange = (e) => saveField('meta/currency', e.target.value);
+    $('#settings-currency').onchange = async (e) => {
+      await saveField('meta/currency', e.target.value);
+      e.target.value = state.group?.meta?.currency || 'TWD';
+    };
     $('#edit-group-name-btn').onclick = () => {
+      const groupId = state.groupId;
       showPrompt({
         title: '修改群組名稱',
         initial: state.group.meta.name,
@@ -2229,7 +2351,7 @@
           const t = String(n||'').trim();
           if (!t) return;
           if (t.length > 15) { toast('群組名稱最多 15 個字'); return; }
-          saveField('meta/name', t);
+          saveField('meta/name', t, groupId);
         }
       });
     };
@@ -2248,10 +2370,11 @@
       navigate();
     };
     $('#add-member-settings-btn').onclick = () => {
-      showPrompt({ title: '新增成員', placeholder: '名字', onOk: (name) => {
+      const groupId = state.groupId;
+      showPrompt({ title: '新增成員', placeholder: '名字', onOk: async (name) => {
         const n = String(name || '').trim();
         if (!n) return;
-        if (addMember(n)) toast(`已新增 ${n}`);
+        if (await addMember(n, groupId)) toast(`已新增 ${n}`);
       }});
     };
     $('#switch-group-btn').onclick = openSwitcher;
@@ -2277,7 +2400,7 @@
         }
         toast('已是最新版,重新載入中...');
         if ('caches' in window) {
-          try { const keys = await caches.keys(); await Promise.all(keys.map(k => caches.delete(k))); } catch {}
+          try { const keys = await caches.keys(); await Promise.all(keys.filter(k => k.startsWith('splitapp-')).map(k => caches.delete(k))); } catch {}
         }
         setTimeout(() => window.location.reload(), 500);
       } catch (e) {
@@ -2365,7 +2488,7 @@
         el.innerHTML = `
           <div class="font-black mb-1.5" style="color:#7A5D14;">📖 怎麼加入群組?</div>
           <ol class="space-y-1 pl-4 list-decimal" style="color:#6B5340;">
-            <li>把朋友傳的<b>整段網址</b>貼上,<b>或</b>輸入群組碼後 4 碼</li>
+            <li>把朋友傳的<b>整段網址</b>貼上，或輸入群組碼最後一段</li>
             <li>點下方「加入」</li>
             <li>選擇你在這個群組是誰</li>
           </ol>
@@ -2377,7 +2500,7 @@
         el.style.background = '#ECF0DC';
         el.style.borderColor = '#6B8E5A';
         el.style.color = '#4A6B3E';
-        const via = r.via === 'url' ? '從網址' : r.via === 'suffix' ? '從後 4 碼' : '完整碼';
+        const via = r.via === 'url' ? '從網址' : r.via === 'suffix' ? '從代碼末段' : '完整碼';
         el.innerHTML = `
           <div class="font-black mb-1">✓ 偵測到群組碼(${via})</div>
           <code class="block p-2 rounded-lg font-mono text-[11px]" style="background:#FDFBF4;border:1.5px solid #C4B89A;color:#4A6B3E;">${escapeHtml(r.code)}</code>
@@ -2402,8 +2525,14 @@
       if (name.length > 15) { toast('群組名稱最多 15 個字'); return; }
       if (!first) { toast('請填你的名字'); return; }
       if (first.length > 15) { toast('名稱最多 15 個字'); return; }
-      closeModal('modal-create');
-      await createGroup(name, currency, first);
+      const button = $('#modal-create-ok');
+      if (button.disabled) return;
+      button.disabled = true;
+      try {
+        await createGroup(name, currency, first);
+        closeModal('modal-create');
+      } catch (error) { writeError(error); }
+      finally { button.disabled = false; }
     };
     $('#modal-join-cancel').onclick = () => closeModal('modal-join');
     $('#paste-clipboard-btn').onclick = async () => {
