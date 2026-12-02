@@ -613,6 +613,7 @@
                   <option value="TWD">台幣 NT$</option>
                   <option value="JPY">日幣 ¥</option>
                   <option value="KRW">韓元 ₩</option>
+                  <option value="VND">越南盾 ₫（VND）</option>
                 </select>
               </div>
               <div>
@@ -731,6 +732,7 @@
             <option value="TWD">台幣 NT$</option>
             <option value="JPY">日幣 ¥</option>
             <option value="KRW">韓元 ₩</option>
+            <option value="VND">越南盾 ₫（VND）</option>
           </select>
         </div>
         <div><div class="label mb-2">第一位成員(你的名字) <span class="text-xs font-normal text-amber-600 ml-1">(最多 15 字)</span></div><input id="create-first-member" type="text" placeholder="例:木木" maxlength="15" class="input-base"></div>
@@ -894,6 +896,7 @@
       TWD: { symbol: 'NT$', label: '台幣' },
       JPY: { symbol: '¥', label: '日幣' },
       KRW: { symbol: '₩', label: '韓元' },
+      VND: { symbol: '₫', label: '越南盾' },
     };
     const GROUP_PREFIX = 'moo-winnie-';
     const ID_CHARS = 'abcdefghjkmnpqrstuvwxyz23456789';
@@ -912,7 +915,7 @@
       currentUser: null,
       currentTab: 'expenses',
       sort: 'date-desc',
-      statsScope: 'all',
+      statsScope: todayStr().substring(0, 7),
       expandedExpense: null,
       expandedPair: null,
       editingExpenseId: null,
@@ -1136,7 +1139,7 @@
       state.expandedDates = new Set();
       state.expandedMonths = new Set();
       state.expandedDatesInitialized = false;
-      state.statsScope = 'all';
+      state.statsScope = todayStr().substring(0, 7);
       const r = ref(db, `groups/${groupId}`);
       state.unsubscribe = onValue(r, (snap) => {
         const data = snap.val();
@@ -1318,22 +1321,23 @@
         return 0;
       });
 
-      // 統計範圍下拉:依實際有支出的月份產生選項
-      const monthsWithData = [...new Set(exps.map(e => (e.date && e.date.length >= 7) ? e.date.substring(0, 7) : null).filter(Boolean))]
+      // 即使本月尚無支出，也維持本月的零額統計；不混入其他月份。
+      const currentMonth = todayStr().substring(0, 7);
+      const validMonth = m => /^\d{4}-(0[1-9]|1[0-2])$/.test(m);
+      if (state.statsScope !== 'all' && !validMonth(state.statsScope)) state.statsScope = currentMonth;
+      const monthsWithData = exps.map(e => (e.date || '').substring(0, 7)).filter(validMonth);
+      // 保留使用者選定的月份，刪掉最後一筆支出也不偷偷切換範圍。
+      const scopeMonths = [...new Set([currentMonth, ...monthsWithData, ...(state.statsScope === 'all' ? [] : [state.statsScope])])]
         .sort((a, b) => b.localeCompare(a));
       const scopeSel = $('#stats-scope');
       const curYear = new Date().getFullYear();
       let scopeOpts = '<option value="all">全部</option>';
-      scopeOpts += monthsWithData.map(m => {
+      scopeOpts += scopeMonths.map(m => {
         const [y, mm] = m.split('-');
-        const lbl = parseInt(y) !== curYear ? `${y}年${parseInt(mm)}月` : `${parseInt(mm)}月`;
+        const lbl = m === currentMonth ? `本月（${parseInt(mm)}月）` : parseInt(y) !== curYear ? `${y}年${parseInt(mm)}月` : `${parseInt(mm)}月`;
         return `<option value="${m}">${lbl}</option>`;
       }).join('');
       scopeSel.innerHTML = scopeOpts;
-      // 若目前選的範圍已無資料(例如刪光該月),退回「全部」
-      if (state.statsScope !== 'all' && !monthsWithData.includes(state.statsScope)) {
-        state.statsScope = 'all';
-      }
       scopeSel.value = state.statsScope;
 
       // 依範圍過濾統計
@@ -1561,6 +1565,7 @@
       }
       const groupId = state.groupId;
       const expectedFinance = financialKey(exp);
+      const expectedMembership = [from, to].map(name => state.group.members.includes(name));
       const wasPaid = (exp.whoPaid || []).includes(from);
       const desiredPaid = !wasPaid;
       const currency = state.group.meta.currency;
@@ -1579,7 +1584,9 @@
               const idx = expenses.findIndex(e => e.id === expId);
               if (idx < 0) return reject('此筆支出已被刪除');
               const latest = expenses[idx];
-              if (current.meta.currency !== currency || financialKey(latest) !== expectedFinance || !asList(current.members).includes(from) || !asList(current.members).includes(to)) {
+              const members = asList(current.members);
+              const membershipChanged = [from, to].some((name, index) => members.includes(name) !== expectedMembership[index]);
+              if (current.meta.currency !== currency || financialKey(latest) !== expectedFinance || membershipChanged) {
                 return reject('帳目已變更，請重新確認還款金額');
               }
               const paid = latest.whoPaid || [];

@@ -1,7 +1,7 @@
 // 分帳小幫手 Service Worker
 // 提供:離線可開、快取加速、版本更新偵測
 
-const CACHE_NAME = 'splitapp-v3-christmas';
+const CACHE_NAME = 'splitapp-v4-vnd-month';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -14,7 +14,7 @@ const CORE_ASSETS = [
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then(cache => cache.addAll(CORE_ASSETS).catch(() => {}))
+      .then(cache => cache.addAll(CORE_ASSETS))
   );
 });
 
@@ -42,6 +42,8 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(req)
         .then(res => {
+          // A temporary server error must not replace a working offline page.
+          if (!res.ok) throw new Error('Document request failed');
           const clone = res.clone();
           caches.open(CACHE_NAME).then(cache => cache.put('./', clone)).catch(() => {});
           return res;
@@ -49,6 +51,7 @@ self.addEventListener('fetch', (event) => {
         .catch(() =>
           caches.match('./', { ignoreSearch: true })
             .then(r => r || caches.match('./index.html', { ignoreSearch: true }))
+            .then(r => r || Response.error())
         )
     );
     return;
