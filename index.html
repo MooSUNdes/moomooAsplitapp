@@ -1112,7 +1112,7 @@
     }
     function validMemberName(name) {
       return !!name && name.length <= 15 && !/[.#$\[\]\/\u0000-\u001f\u007f]/.test(name) &&
-        !['__proto__', 'constructor', 'prototype'].includes(name);
+        !['__proto__', 'constructor', 'prototype', 'hasOwnProperty'].includes(name);
     }
     function validWholeAmount(value, allowZero = false) {
       return Number.isSafeInteger(value) && value >= (allowZero ? 0 : 1) && value <= 5000000;
@@ -1778,6 +1778,10 @@
     function openAvatarPicker(memberName) {
       const groupId = state.groupId;
       const saveAvatar = async emoji => {
+        if (emoji && memberName === 'hasOwnProperty') {
+          toast('請先到設定將成員「hasOwnProperty」改名，再設定頭像');
+          return;
+        }
         try {
           await changeGroup(groupId, (current, reject) => {
             if (!asList(current.members).includes(memberName)) return reject('成員已變更，請重新開啟');
@@ -1992,8 +1996,14 @@
       if (snapshot && parts.length === (snapshot.parts || []).length && parts.every(p => snapshot.parts.includes(p))) parts = [...snapshot.parts];
       const shares = Object.create(null);
       if (mode === 'custom') $$('.custom-share-input').forEach(i => { shares[i.dataset.name] = Number(i.value); });
+      if (mode === 'custom' && Object.prototype.hasOwnProperty.call(shares, 'hasOwnProperty')) {
+        toast('請先到設定將成員「hasOwnProperty」改名，再儲存自訂分攤');
+        return;
+      }
       const entry = { id: editingId || genExpenseId(), title, date, cost, payer, mode, parts };
-      if (mode === 'custom') entry.shares = shares;
+      // Firebase 10.8.0 iterates persisted maps with obj.hasOwnProperty().
+      // Keep the safe scratch dictionary, but send a normal object at the SDK boundary.
+      if (mode === 'custom') entry.shares = { ...shares };
       const sameFinance = !!snapshot && financialKey(entry) === financialKey(snapshot);
       if (!sameFinance) {
         if (!validWholeAmount(cost)) { toast('總額須為 1 至 5,000,000 的整數'); return; }
