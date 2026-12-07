@@ -1,7 +1,7 @@
 // 分帳小幫手 Service Worker
 // 提供:離線可開、快取加速、版本更新偵測
 
-const CACHE_NAME = 'splitapp-v6-custom-save';
+const CACHE_NAME = 'splitapp-v7-hardening';
 const CORE_ASSETS = [
   './',
   './index.html',

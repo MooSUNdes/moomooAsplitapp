@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="icon" type="image/png" href="icon.png">
 
-<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.tailwindcss.com" defer></script>
 <style>
   @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap');
 
@@ -401,6 +401,17 @@
   /* 啟動畫面淡出 */
   #splash-screen { transition: opacity 0.4s ease-out; }
   #splash-screen.hide { opacity: 0; pointer-events: none; }
+  #splash-screen[hidden] { display: none !important; }
+
+  /* This recovery screen must remain usable even when the CDN cannot load. */
+  #app-boot-error[hidden] { display: none !important; }
+  #app-boot-error { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 24px; background: #F5EBDC; color: #38482B; }
+  #app-boot-error > div { width: 100%; max-width: 360px; padding: 28px; border-radius: 16px; background: #FFF9F0; box-shadow: 0 6px 24px rgba(74,60,45,0.16); }
+  #app-boot-error h2 { margin: 0 0 12px; font-size: 24px; font-weight: 700; line-height: 1.4; }
+  #app-boot-error p { margin: 0 0 24px; font-size: 16px; line-height: 1.65; }
+  #app-boot-retry { width: 100%; min-height: 48px; border: 0; border-radius: 12px; padding: 12px 20px; background: #4A6B3E; color: white; font: inherit; font-weight: 700; cursor: pointer; }
+  #app-boot-retry:hover { background: #384F2F; }
+  #app-boot-retry:focus-visible { outline: 3px solid #4A6B3E; outline-offset: 4px; }
 
   /* 禁止 web 彈跳效果 */
   html, body { overscroll-behavior: none; }
@@ -884,6 +895,44 @@
 
   <div id="toast" class="hidden fixed top-6 left-1/2 -translate-x-1/2 z-[100] bg-rose-500 text-white px-4 py-2.5 rounded-2xl text-sm font-bold shadow-lg shadow-rose-200" style="top: calc(1.5rem + env(safe-area-inset-top));"></div>
 
+  <section id="app-boot-error" hidden role="alert" aria-labelledby="app-boot-error-title">
+    <div>
+      <h2 id="app-boot-error-title">暫時無法開啟分帳</h2>
+      <p>載入未完成，請確認網路後重試。重新載入不會清除已儲存的帳目。</p>
+      <button id="app-boot-retry" type="button">重新載入</button>
+    </div>
+  </section>
+  <script>
+    // ===== App boot guard =====
+    (() => {
+      const panel = document.getElementById('app-boot-error');
+      const retry = document.getElementById('app-boot-retry');
+      let ready = false;
+      function showFailure() {
+        if (ready || !panel.hidden) return;
+        clearTimeout(deadline);
+        const splash = document.getElementById('splash-screen');
+        if (splash) splash.hidden = true;
+        panel.hidden = false;
+        retry.focus?.();
+      }
+      const deadline = setTimeout(showFailure, 15000);
+      const failed = event => {
+        const moduleFailed = event.target?.matches?.('script[type="module"]');
+        const startupFailed = event.target === window && event.filename?.split('#')[0] === location.href.split('#')[0];
+        if (moduleFailed || startupFailed) showFailure();
+      };
+      window.addEventListener('error', failed, true);
+      window.addEventListener('splitapp:ready', () => {
+        ready = true;
+        clearTimeout(deadline);
+        panel.hidden = true;
+        window.removeEventListener('error', failed, true);
+      }, { once: true });
+      retry.onclick = () => window.location.reload();
+    })();
+    // ===== End app boot guard =====
+  </script>
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
     import { getDatabase, ref, onValue, runTransaction } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
@@ -927,27 +976,67 @@
       pendingConfirm: null,
       pendingPrompt: null,
       unsubscribe: null,
+      groupLoadVersion: 0,
       expandedDates: new Set(),
       expandedMonths: new Set(),
       expandedDatesInitialized: false,
     };
 
+    // Local preferences must never turn a successful cloud write into a failure.
+    // Keep failed preference writes usable for this page, including removals.
+    const sessionPreferences = new Map(), unpersistedPreferences = new Set();
+    let storageWarningShown = false;
+    function warnStorageUnavailable() {
+      if (storageWarningShown) return;
+      storageWarningShown = true;
+      setTimeout(() => toast('此裝置無法保留群組記錄，請複製群組碼；雲端帳目不受影響'), 0);
+    }
+    const localPreferences = {
+      get(key) {
+        if (unpersistedPreferences.has(key)) return sessionPreferences.get(key) ?? null;
+        try {
+          const value = localStorage.getItem(key);
+          sessionPreferences.set(key, value);
+          return value;
+        } catch {
+          warnStorageUnavailable();
+          return sessionPreferences.get(key) ?? null;
+        }
+      },
+      set(key, value) {
+        const text = String(value);
+        sessionPreferences.set(key, text);
+        try { localStorage.setItem(key, text); unpersistedPreferences.delete(key); }
+        catch { unpersistedPreferences.add(key); warnStorageUnavailable(); }
+      },
+      remove(key) {
+        sessionPreferences.set(key, null);
+        try { localStorage.removeItem(key); unpersistedPreferences.delete(key); }
+        catch { unpersistedPreferences.add(key); warnStorageUnavailable(); }
+      },
+    };
     const ls = {
-      knownGroups() { try { return JSON.parse(localStorage.getItem('splitapp.knownGroups') || '[]'); } catch { return []; } },
-      saveKnownGroups(list) { localStorage.setItem('splitapp.knownGroups', JSON.stringify(list)); },
+      knownGroups() {
+        try {
+          const list = JSON.parse(localPreferences.get('splitapp.knownGroups') || '[]');
+          return Array.isArray(list) ? list.filter(g => g && typeof g === 'object' &&
+            typeof g.id === 'string' && /^moo-winnie-[abcdefghjkmnpqrstuvwxyz23456789]{3,8}$/i.test(g.id)) : [];
+        } catch { return []; }
+      },
+      saveKnownGroups(list) { localPreferences.set('splitapp.knownGroups', JSON.stringify(list)); },
       addKnownGroup(g) {
         const list = ls.knownGroups().filter(x => x.id !== g.id);
         list.unshift({ id: g.id, name: g.name, currency: g.currency, lastUsed: Date.now() });
         ls.saveKnownGroups(list.slice(0, 20));
       },
       removeKnownGroup(id) { ls.saveKnownGroups(ls.knownGroups().filter(g => g.id !== id)); },
-      currentUser(gid) { return localStorage.getItem(`splitapp.user.${gid}`); },
+      currentUser(gid) { return localPreferences.get(`splitapp.user.${gid}`); },
       setCurrentUser(gid, user) {
-        if (user) localStorage.setItem(`splitapp.user.${gid}`, user);
-        else localStorage.removeItem(`splitapp.user.${gid}`);
+        if (user) localPreferences.set(`splitapp.user.${gid}`, user);
+        else localPreferences.remove(`splitapp.user.${gid}`);
       },
-      lastGroup() { return localStorage.getItem('splitapp.lastGroup'); },
-      setLastGroup(id) { if (id) localStorage.setItem('splitapp.lastGroup', id); else localStorage.removeItem('splitapp.lastGroup'); },
+      lastGroup() { return localPreferences.get('splitapp.lastGroup'); },
+      setLastGroup(id) { if (id) localPreferences.set('splitapp.lastGroup', id); else localPreferences.remove('splitapp.lastGroup'); },
     };
 
     const $ = (s) => document.querySelector(s);
@@ -1033,7 +1122,9 @@
     // ===== Computation =====
     function getShares(e) {
       if (!e) return {};
-      if (e.mode === 'custom') return e.shares || {};
+      // Custom maps may be plain objects or numeric-key arrays after Firebase reads.
+      // Expose only own share entries: inherited names and array length are not debts.
+      if (e.mode === 'custom') return Object.assign(Object.create(null), e.shares || {});
       const parts = e.parts || [];
       if (parts.length === 0) return {};
       // 整數分帳:基本額 + 餘數分給前幾人,確保加總剛好等於總額(不再出現 33+33+33=99)
@@ -1136,12 +1227,15 @@
     // ===== Firebase =====
     function loadGroup(groupId) {
       if (state.unsubscribe) state.unsubscribe();
+      const loadVersion = ++state.groupLoadVersion;
+      const isCurrentLoad = () => state.groupId === groupId && state.groupLoadVersion === loadVersion;
       state.expandedDates = new Set();
       state.expandedMonths = new Set();
       state.expandedDatesInitialized = false;
       state.statsScope = todayStr().substring(0, 7);
       const r = ref(db, `groups/${groupId}`);
       state.unsubscribe = onValue(r, (snap) => {
+        if (!isCurrentLoad()) return;
         const data = snap.val();
         if (!data) {
           if (state.groupId === groupId) {
@@ -1158,14 +1252,14 @@
         }
         state.group = {
           meta: data.meta || {},
-          members: Array.isArray(data.members) ? data.members : Object.values(data.members || {}),
-          expenses: Array.isArray(data.expenses) ? data.expenses : Object.values(data.expenses || {}),
+          members: asList(data.members),
+          expenses: asList(data.expenses),
         };
         ls.addKnownGroup({ id: groupId, name: state.group.meta.name, currency: state.group.meta.currency });
         const me = ls.currentUser(groupId);
         state.currentUser = (me && state.group.members.includes(me)) ? me : null;
         navigate();
-      }, error => writeError(error));
+      }, error => { if (isCurrentLoad()) writeError(error); });
     }
     async function saveField(field, value, groupId = state.groupId) {
       if (!groupId) return false;
@@ -2559,7 +2653,7 @@
     $$('.modal').forEach(m => {
       m.addEventListener('click', (e) => {
         if (e.target === m && !['modal-confirm', 'modal-prompt'].includes(m.id)) {
-          if (m.id === 'modal-install') localStorage.setItem('splitapp.installSeen', '1');
+          if (m.id === 'modal-install') localPreferences.set('splitapp.installSeen', '1');
           m.classList.remove('show');
         }
       });
@@ -2567,18 +2661,18 @@
 
     // PWA manifest
     const iconUrl = new URL('icon.png', location.href).href;
+    const appBaseUrl = new URL('./', location.href).href;
     const manifest = {
       name: '分帳小幫手',
       short_name: '分帳',
       description: '出門分帳,簡單清楚',
-      start_url: location.pathname,
-      scope: location.pathname,
+      start_url: appBaseUrl,
+      scope: appBaseUrl,
       display: 'standalone',
       orientation: 'portrait',
       background_color: '#F5EBDC',
       theme_color: '#6B8E5A',
       icons: [
-        { src: iconUrl, sizes: '192x192', type: 'image/png', purpose: 'any' },
         { src: iconUrl, sizes: '512x512', type: 'image/png', purpose: 'any' },
         { src: iconUrl, sizes: '512x512', type: 'image/png', purpose: 'maskable' },
       ],
@@ -2642,15 +2736,15 @@
       openModal('modal-install');
     }
     $$('.install-plat-tab').forEach(b => b.onclick = () => renderInstallSteps(b.dataset.plat));
-    $('#install-close-x').onclick = () => { localStorage.setItem('splitapp.installSeen', '1'); closeModal('modal-install'); };
-    $('#install-ok-btn').onclick = () => { localStorage.setItem('splitapp.installSeen', '1'); closeModal('modal-install'); };
-    $('#install-never-btn').onclick = () => { localStorage.setItem('splitapp.installSeen', 'never'); closeModal('modal-install'); };
+    $('#install-close-x').onclick = () => { localPreferences.set('splitapp.installSeen', '1'); closeModal('modal-install'); };
+    $('#install-ok-btn').onclick = () => { localPreferences.set('splitapp.installSeen', '1'); closeModal('modal-install'); };
+    $('#install-never-btn').onclick = () => { localPreferences.set('splitapp.installSeen', 'never'); closeModal('modal-install'); };
 
     navigate();
 
     // 第一次開啟、且不是已安裝的 PWA → 顯示安裝教學
     setTimeout(() => {
-      const seen = localStorage.getItem('splitapp.installSeen');
+      const seen = localPreferences.get('splitapp.installSeen');
       if (!seen && !isStandalone()) openInstallGuide(false);
     }, 1100);
 
@@ -2819,6 +2913,7 @@
     }
     // ===== End app update controller =====
     initAppUpdates();
+    window.dispatchEvent(new Event('splitapp:ready'));
   </script>
 </body>
 </html>

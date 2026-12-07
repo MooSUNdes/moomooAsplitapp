@@ -1,0 +1,18 @@
+Firebase JavaScript SDK 10.8.0 — offline regression fixtures
+Copyright Google LLC and Firebase contributors. Apache License 2.0; see LICENSE.txt.
+
+Official artifacts downloaded 2026-12-07:
+https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js
+SHA-256: 039f62b40bec14479291b93e0a35d9ad71cc4e6d64e9abf1285e1d2c6f9d83cb
+https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js
+SHA-256: 5ca195ad6699786dfc93fda9917e7cd1c05e36b689faae7bdbbe2a1feafc79e0
+
+Changes for Node tests only:
+- Renamed both .js files to .mjs.
+- Replaced the database bundle's firebase-app import URL with ./firebase-app.mjs.
+- Added exports for the original nodeFromJSON, validateFirebaseDataArg and Path implementations.
+- No SDK validator or serialization implementation was changed.
+
+Tests import the serializer and validator without initializing any Firebase app/database.
+They do not connect to Firebase, use credentials, or read/write production data.
+These fixtures are not imported by index.html and do not need to be uploaded to the website.

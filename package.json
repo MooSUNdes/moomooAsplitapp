@@ -1,0 +1,12 @@
+{
+  "name": "moomoo-split-app",
+  "private": true,
+  "description": "Offline regression checks for the split-bill PWA",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node scripts/check.cjs",
+    "check": "node scripts/check.cjs"
+  }
+}
