@@ -1,13 +1,14 @@
 // 分帳小幫手 Service Worker
 // 提供:離線可開、快取加速、版本更新偵測
 
-const CACHE_NAME = 'splitapp-v7-hardening';
+const CACHE_NAME = 'splitapp-v8-snowfall';
 const CORE_ASSETS = [
   './',
   './index.html',
   './icon.png',
   './festive.css',
-  './festive.js'
+  './festive.js',
+  './snowflake.svg'
 ];
 
 // 安裝:預先快取核心檔案

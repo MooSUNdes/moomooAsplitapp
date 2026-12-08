@@ -12,14 +12,21 @@
   const snow = document.createElement('div');
   snow.id = 'christmas-snow';
   snow.setAttribute('aria-hidden', 'true');
-  // Eight edge-weighted flakes on phones, twelve on wider screens.
-  [3, 94, 15, 83, 6, 97, 26, 74, 38, 60, 47, 67].forEach((x, index) => {
+  // The first twelve lanes are also used on phones. Keep the larger crystals near the margins.
+  const lanes = [8, 85, 31, 96, 62, 17, 77, 41, 91, 24, 54, 3,
+                71, 45, 13, 88, 34, 58, 6, 68, 48, 98, 21, 81];
+  lanes.forEach((x, index) => {
     const flake = document.createElement('i');
+    const crystal = (x < 30 || x > 70) && index % 4 !== 3;
+    if (crystal) flake.className = 'snow-crystal';
+    const duration = crystal ? 11 + index % 5 : 15 + index % 6;
+    // Start at different heights so snow is already falling when the page opens.
+    const phase = ((index * 7 + 2) % 17) / 17;
     flake.style.setProperty('--x', `${x}%`);
-    flake.style.setProperty('--size', `${3 + index % 3}px`);
-    flake.style.setProperty('--duration', `${14 + index % 6 * 2}s`);
-    flake.style.setProperty('--delay', `${-index * 2.7}s`);
-    flake.style.setProperty('--drift', `${index % 2 ? -12 : 12}px`);
+    flake.style.setProperty('--size', `${crystal ? 16 + index % 4 * 2 : 4 + index % 3}px`);
+    flake.style.setProperty('--duration', `${duration}s`);
+    flake.style.setProperty('--delay', `${-duration * phase}s`);
+    flake.style.setProperty('--drift', `${x < 50 ? 16 : -16}px`);
     snow.appendChild(flake);
   });
   body.appendChild(snow);

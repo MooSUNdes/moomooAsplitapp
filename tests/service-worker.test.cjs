@@ -86,6 +86,7 @@ test('successful worker install precaches the app and seasonal assets', async ()
   assert.ok(h.precached.includes('./index.html'));
   assert.ok(h.precached.includes('./festive.js'));
   assert.ok(h.precached.includes('./festive.css'));
+  assert.ok(h.precached.includes('./snowflake.svg'));
 });
 
 test('activation removes only obsolete splitapp caches', async () => {

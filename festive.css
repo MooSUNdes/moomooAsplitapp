@@ -59,21 +59,28 @@
 }
 #christmas-snow i {
   position: absolute;
-  top: -12px;
+  top: -26px;
   left: var(--x);
   width: var(--size);
   height: var(--size);
   border-radius: 50%;
-  background: #fffdf6;
-  border: 1px solid #a4afa23b;
+  background: #f5fcfa;
+  border: 1px solid #85a59f;
+  --peak-opacity: .72;
   opacity: 0;
   animation: christmas-snowfall var(--duration) linear var(--delay) infinite;
 }
+#christmas-snow .snow-crystal {
+  border: 0;
+  border-radius: 0;
+  background: center / contain no-repeat url('./snowflake.svg');
+  --peak-opacity: .96;
+}
 @keyframes christmas-snowfall {
-  0% { transform: translate3d(0, -12px, 0); opacity: 0; }
-  12% { opacity: .65; }
-  85% { opacity: .5; }
-  100% { transform: translate3d(var(--drift), 105vh, 0); opacity: 0; }
+  0% { transform: translate3d(0, 0, 0) rotate(-18deg); opacity: 0; }
+  8%, 90% { opacity: var(--peak-opacity); }
+  50% { transform: translate3d(var(--drift), calc(50vh + 16px), 0) rotate(20deg); }
+  100% { transform: translate3d(0, calc(100vh + 32px), 0) rotate(58deg); opacity: 0; }
 }
 .christmas-paused #christmas-snow i { animation-play-state: paused; }
 body:has(.modal.show) #christmas-snow { visibility: hidden; }
@@ -92,7 +99,7 @@ body:has(.modal.show) #christmas-snow i { animation-play-state: paused; }
 #christmas-toggle { width: 23px; height: 23px; flex: none; accent-color: #4a6b3e; cursor: pointer; }
 #christmas-toggle:focus-visible { outline: 2px solid #a83f3b; outline-offset: 5px; }
 @media (max-width: 767px) {
-  #christmas-snow i:nth-child(n + 9) { display: none; }
+  #christmas-snow i:nth-child(n + 13) { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   #christmas-snow { display: none !important; }
