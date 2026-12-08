@@ -1050,6 +1050,10 @@
       for (const value of bytes) suffix += ID_CHARS[value % ID_CHARS.length];
       return GROUP_PREFIX + suffix;
     }
+    function currencyLabel(code) {
+      if (typeof code !== 'string' || !/^[A-Z]{3}$/.test(code)) return '幣別不明';
+      return CURRENCIES[code]?.label || code;
+    }
     function fmt(amount, currency) {
       const c = CURRENCIES[currency] || CURRENCIES.TWD;
       return `${c.symbol} ${Math.round(amount).toLocaleString()}`;
@@ -1058,17 +1062,20 @@
       const d = new Date();
       return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
     }
-    function dateShort(s) {
-      if (!s) return '--';
-      const [y, m, d] = s.split('-');
-      return `${parseInt(m)}/${parseInt(d)}`;
+    function displayDateParts(value) {
+      if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+      const parsed = new Date(value + 'T00:00:00Z');
+      if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) return null;
+      return { date: value, year: value.slice(0, 4), short: `${parsed.getUTCMonth() + 1}/${parsed.getUTCDate()}` };
+    }
+    function dateShort(date) {
+      return displayDateParts(date)?.short || '無日期';
     }
     function getDayLabel(date) {
-      if (!date) return '無日期';
+      const parts = displayDateParts(date);
+      if (!parts) return '無日期';
       const today = todayStr();
-      const [y, m, d] = date.split('-');
-      const curYear = new Date().getFullYear();
-      let core = parseInt(y) !== curYear ? `${y}/${parseInt(m)}/${parseInt(d)}` : `${parseInt(m)}/${parseInt(d)}`;
+      const core = parts.year === today.slice(0, 4) ? parts.short : `${parts.year}/${parts.short}`;
       if (date === today) return `${core} · 今天`;
       const yest = new Date(Date.now() - 86400000);
       const yestStr = `${yest.getFullYear()}-${String(yest.getMonth()+1).padStart(2,'0')}-${String(yest.getDate()).padStart(2,'0')}`;
@@ -1076,7 +1083,7 @@
       return core;
     }
     function getMonthLabel(month) {
-      if (!month) return '無月份';
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return '無月份';
       const [y, m] = month.split('-');
       const todayMonth = todayStr().substring(0, 7);
       const curYear = new Date().getFullYear();
@@ -1208,6 +1215,9 @@
     function validWholeAmount(value, allowZero = false) {
       return Number.isSafeInteger(value) && value >= (allowZero ? 0 : 1) && value <= 5000000;
     }
+    // Only messages written by the app are suitable for display to members.
+    class UserFacingError extends Error {}
+
     async function changeGroup(groupId, mutate) {
       let reason = '';
       const result = await runTransaction(ref(db, `groups/${groupId}`), current => {
@@ -1216,12 +1226,12 @@
         const reject = message => { reason = message; return undefined; };
         return mutate(current, reject);
       }, { applyLocally: false });
-      if (!result.committed) throw new Error(reason || '資料已更新，請重新確認後再試');
+      if (!result.committed) throw new UserFacingError(reason || '資料已更新，請重新確認後再試');
       return result.snapshot?.val();
     }
     function writeError(error) {
-      toast(error?.message && !/permission|network|database|firebase/i.test(error.message)
-        ? error.message : '尚未儲存成功，請檢查連線與權限後重試');
+      toast(error instanceof UserFacingError
+        ? error.message : '尚未儲存成功，請確認網路連線後重試');
     }
 
     // ===== Firebase =====
@@ -1259,7 +1269,9 @@
         const me = ls.currentUser(groupId);
         state.currentUser = (me && state.group.members.includes(me)) ? me : null;
         navigate();
-      }, error => { if (isCurrentLoad()) writeError(error); });
+      }, () => {
+        if (isCurrentLoad()) toast('無法讀取群組，請確認群組碼與網路連線後重新開啟群組');
+      });
     }
     async function saveField(field, value, groupId = state.groupId) {
       if (!groupId) return false;
@@ -1275,8 +1287,8 @@
       } catch (error) { writeError(error); return false; }
     }
     async function createGroup(name, currency, firstMember) {
-      if (!validMemberName(firstMember)) throw new Error('名稱不可空白、超過 15 字或包含特殊符號');
-      if (!name || name.length > 15 || !CURRENCIES[currency]) throw new Error('群組名稱或幣別不正確');
+      if (!validMemberName(firstMember)) throw new UserFacingError('名稱不可空白、超過 15 字或包含特殊符號');
+      if (!name || name.length > 15 || !CURRENCIES[currency]) throw new UserFacingError('群組名稱或幣別不正確');
       const data = {
         meta: { name, currency, createdAt: Date.now(), creator: firstMember },
         members: [firstMember],
@@ -1288,7 +1300,7 @@
         const result = await runTransaction(ref(db, `groups/${candidate}`), current => current === null ? data : undefined, { applyLocally: false });
         if (result.committed) { id = candidate; break; }
       }
-      if (!id) throw new Error('暫時無法取得新的群組碼，請重試');
+      if (!id) throw new UserFacingError('暫時無法取得新的群組碼，請重試');
       ls.setCurrentUser(id, firstMember);
       ls.setLastGroup(id);
       state.groupId = id;
@@ -1349,7 +1361,7 @@
           ${groupIconHTML('w-11 h-11')}
           <div class="flex-grow min-w-0">
             <div class="font-black text-sm text-rose-700 truncate">${escapeHtml(g.name || '(未命名)')}</div>
-            <div class="text-xs font-bold text-pink-400 truncate">${CURRENCIES[g.currency]?.label || g.currency || ''} · ${escapeHtml(g.id)}</div>
+            <div class="text-xs font-bold text-pink-400 truncate">${currencyLabel(g.currency)} · ${escapeHtml(g.id)}</div>
           </div>
           <span class="text-pink-300 text-xl">→</span>
         </button>
@@ -1406,7 +1418,8 @@
     function renderExpenses() {
       const g = state.group;
       const currency = g.meta.currency;
-      const exps = [...(g.expenses || [])];
+      // Normalize legacy dates only in the list so sorting, totals and grouping agree.
+      const exps = (g.expenses || []).map(e => displayDateParts(e.date) ? e : { ...e, date: '' });
       exps.sort((a, b) => {
         if (state.sort === 'date-desc') return (b.date || '').localeCompare(a.date || '') || (b.createdAt || 0) - (a.createdAt || 0);
         if (state.sort === 'date-asc') return (a.date || '').localeCompare(b.date || '') || (a.createdAt || 0) - (b.createdAt || 0);
@@ -1816,13 +1829,9 @@
           const id = b.dataset.id;
           const exp = (state.group.expenses || []).find(x => x.id === id);
           // 先把該筆所在的月份/日期群組展開,卡片才會被渲染
-          if (exp && exp.date) {
-            state.expandedMonths.add(exp.date.substring(0, 7));
-            state.expandedDates.add(exp.date);
-          } else {
-            state.expandedMonths.add('無月份');
-            state.expandedDates.add('無日期');
-          }
+          const date = displayDateParts(exp?.date)?.date;
+          state.expandedMonths.add(date ? date.slice(0, 7) : '無月份');
+          state.expandedDates.add(date || '無日期');
           state.expandedExpense = id;
           state.currentTab = 'expenses';
           renderApp();
@@ -2337,7 +2346,7 @@
             ${groupIconHTML('w-9 h-9')}
             <div class="flex-grow min-w-0">
               <div class="font-black text-sm text-rose-700 truncate">${escapeHtml(g.name || '(未命名)')}</div>
-              <div class="text-[10px] text-pink-400 font-bold truncate">${CURRENCIES[g.currency]?.label || g.currency || ''} · ${escapeHtml(g.id)}</div>
+              <div class="text-[10px] text-pink-400 font-bold truncate">${currencyLabel(g.currency)} · ${escapeHtml(g.id)}</div>
             </div>
             ${g.id === state.groupId ? '<span class="text-[10px] font-black text-rose-500 bg-white px-2 py-0.5 rounded-full">目前</span>' : ''}
           </button>
@@ -2440,10 +2449,9 @@
       } else {
         const m = state.statsScope;
         state.expandedMonths = new Set([m]);
-        const datesInMonth = [...new Set((state.group.expenses || [])
-          .filter(x => x.date && x.date.startsWith(m))
-          .map(x => x.date))];
-        state.expandedDates = new Set(datesInMonth);
+        state.expandedDates = new Set((state.group.expenses || [])
+          .map(x => displayDateParts(x.date)?.date)
+          .filter(date => date?.startsWith(m)));
       }
       renderExpenses();
     };
